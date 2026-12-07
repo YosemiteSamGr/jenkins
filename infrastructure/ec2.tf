@@ -39,10 +39,57 @@ resource "aws_instance" "jenkins_main" {
   subnet_id = data.aws_subnet.default.id
   vpc_security_group_ids = [aws_security_group.jenkins_sg.id]
 
+  root_block_device {
+    volume_size = 8
+    volume_type = "gp2"
+    encrypted = true
+  }
+
+  user_data = <<-EOF
+    #!/bin/bash
+
+    sudo yum update -y
+
+    # Install repo
+    sudo wget -O /etc/yum.repos.d/jenkins.repo https://pkg.jenkins.io/rpm-stable/jenkins.repo
+    sudo rpm --import https://pkg.jenkins.io/rpm-stable/jenkins.io-2026.key
+    sudo yum upgrade
+
+    # Install java
+    sudo yum install java-25-amazon-corretto -y
+    
+    # Make the tmp 1gb
+    sudo mount -o remount,size=2G /tmp
+
+    sudo yum install jenkins -y
+    sudo systemctl enable jenkins
+
+    sudo rm -rf /var/lib/jenkins
+
+    sudo bash -c 'echo "UUID=e09560fb-562e-4db0-bdf6-df4cc71f8cd8       /mnt/disk2      xfs     defaults        0       1" >> /etc/fstab'
+    sudo mkdir -p /mnt/disk2
+    sudo mount -a
+
+    sudo chmod 755 /mnt/disk2
+    sudo chown -R jenkins:jenkins /mnt/disk2/jenkins
+    sudo ln -s /mnt/disk2/jenkins /var/lib/jenkins
+
+    sudo systemctl start jenkins
+
+    sudo ln -s /mnt/disk2/.ssh ~/.ssh
+  EOF
+
+
   tags = {
     name = "jenkins"
     type = "main"
   }
+}
+
+resource "aws_volume_attachment" "att_agent_main" {
+  device_name = "/dev/sdh"
+  volume_id   = aws_ebs_volume.agent_ebs_main.id
+  instance_id = aws_instance.jenkins_main.id
 }
 
 # Agent
@@ -81,6 +128,49 @@ resource "aws_instance" "jenkins_agent" {
   subnet_id = data.aws_subnet.default.id
   vpc_security_group_ids = [aws_security_group.jenkins_sg_agent.id]
 
+  private_ip = "172.31.43.28"
+
+  root_block_device {
+    volume_size = 8
+    volume_type = "gp2"
+    encrypted = true
+  }
+
+
+  user_data = <<-EOF
+    #!/bin/bash
+
+    # Create temporary 2GB swap memory
+    sudo fallocate -l 2G /swapfile
+    sudo chmod 600 /swapfile
+    sudo mkswap /swapfile
+    sudo swapon /swapfile
+
+    sudo yum update -y
+
+    # Install Packages
+    sudo yum install java-25-amazon-corretto git -y
+
+    # Remove temporary swap memory
+    sudo swapoff /swapfile
+    sudo rm -f /swapfile
+
+    # Make the tmp 1gb
+    sudo mount -o remount,size=2G /tmp
+
+
+    sudo bash -c 'echo "UUID=1ab08e30-61dc-4051-9a79-62a667c72a9e       /mnt/disk2     ext4    defaults        0       1" >> /etc/fstab'
+    sudo mkdir -p /mnt/disk2
+    sudo mount -a
+
+    sudo adduser jenkins
+    sudo mkdir -p /home/jenkins
+
+    sudo chmod 755 /mnt/disk2
+
+    sudo ln -s /mnt/disk2/.ssh /home/jenkins/.ssh
+  EOF
+
   tags = {
     name = "jenkins"
     type = "agent"
@@ -93,13 +183,3 @@ resource "aws_volume_attachment" "att_agent" {
   instance_id = aws_instance.jenkins_agent.id
 }
 
-resource "aws_ebs_volume" "agent_ebs" {
-  type = "gp2"
-  size              = 4
-  availability_zone = data.aws_subnet.default.availability_zone
-  encrypted = true
-
-  tags = {
-    Name = "agent"
-  }
-}

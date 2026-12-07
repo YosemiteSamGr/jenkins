@@ -27,17 +27,6 @@ resource "aws_security_group" "alb" {
   }
 }
 
-resource "aws_lb" "mainj" {
-  name               = "application-alb"
-  internal           = false
-  load_balancer_type = "application"
-  security_groups = [aws_security_group.alb.id]
-
-  subnets = data.aws_subnets.alb.ids
-
-  enable_deletion_protection = true
-}
-
 resource "aws_route53_record" "app" {
   zone_id = aws_route53_zone.main.zone_id
   name    = "jenkins.${var.domain_name}"
@@ -48,6 +37,15 @@ resource "aws_route53_record" "app" {
     zone_id                = aws_lb.mainj.zone_id
     evaluate_target_health = true
   }
+}
+
+resource "aws_lb" "mainj" {
+  name               = "application-alb"
+  internal           = false
+  load_balancer_type = "application"
+  security_groups = [aws_security_group.alb.id]
+
+  subnets = data.aws_subnets.alb.ids
 }
 
 # TARGET GROUP
